@@ -1,0 +1,283 @@
+/* ============================================
+   GitHub 星标页美化 v0.4.0
+   卡片化布局 + 列表密度优化
+   ============================================
+   生效范围：仅 ?tab=stars 页面（stars-tag.js 给 <html> 打 sbs-stars-page 标记）
+   依据：2026-11-07 保存的真实页面 DOM（Your Stars.html，用户 LinkJudge）
+
+   v0.4.0 变更：
+   - 标记从 <body> 迁到 <html>：document_start 即打标消除首屏闪烁（FOUC）；
+     Turbo 翻页整体替换 <body> 不再丢标记（翻页后样式失效的根因）
+   - 分页按钮拆开 BtnGroup 连体样式，加 8px 间距
+
+   实测 DOM 层级（已用脚本按标签配对验证）：
+     turbo-frame#user-starred-repos
+       > div.d-lg-flex.gutter-lg.tmp-mt-5
+         > div.col-lg-12                ← 列表容器，网格做在这一层
+             > div.position-relative    ← 搜索框 + 排序菜单（需跨全宽）
+             > span.sr-only             ← 无障碍占位
+             > div.col-12.d-block.width-full.tmp-py-4.border-bottom.color-border-muted
+                                        ← 单个星标仓库条目 × 30/页
+             > div.paginate-container   ← 分页条（需跨全宽）
+
+   条目内部结构：
+     div.d-inline-block.mb-1 > h3 > a        仓库名
+     div.float-right.d-flex                  星标按钮组（float 布局，条目必须
+                                             保持 display:block；改成 flex 会让
+                                             float 失效、按钮掉到标题下面）
+     div.py-1 > p[itemprop="description"]    描述
+     div.f6.color-fg-muted.mt-2              语言/星数/复刻/更新时间
+
+   原则：
+   - 全部规则限定在 html.sbs-stars-page 下，不影响 GitHub 其他页面
+   - 颜色用 GitHub Primer CSS 变量 + 兜底值，自动跟随明暗主题
+   ============================================ */
+
+/* ---------- 1. 列表容器：改为自适应卡片网格 ---------- */
+
+html.sbs-stars-page turbo-frame#user-starred-repos > div > div.col-lg-12 {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: 14px;
+  padding: 16px 0;
+}
+
+/* 搜索区、排序菜单、分页条等非条目子元素：一律横跨整行 */
+html.sbs-stars-page turbo-frame#user-starred-repos > div > div.col-lg-12 > *:not([class*="col-12"]) {
+  grid-column: 1 / -1;
+}
+
+/* ---------- 2. 单个条目：卡片化 ---------- */
+
+/* ---------- 2. 单个条目：卡片化（对齐 GitHub 原生 Box 风格） ----------
+   原版依据（Primer 变量实测值）：
+   - 圆角 --borderRadius-medium = 6px（GitHub 所有 Box 卡片的统一圆角）
+   - 底色 --bgColor-default = #0d1117（与页面同色，靠边框区分，不用浮起的浅底）
+   - 边框 --borderColor-default = #3d444d（中灰实边框，清晰勾勒轮廓）
+   - 悬停 --bgColor-accent-muted = #388bfd1a（淡蓝底）+ 边框转 accent 蓝 */
+
+html.sbs-stars-page turbo-frame#user-starred-repos > div > div.col-lg-12 > div.col-12.d-block.width-full.tmp-py-4.border-bottom.color-border-muted {
+  /* 保持默认 display:block：星标按钮是 float-right，改 flex 会破坏布局 */
+  border: 1px solid var(--borderColor-default, #3d444d) !important;
+  border-radius: var(--borderRadius-medium, 6px);
+  background-color: var(--bgColor-default, var(--color-canvas-default, #0d1117));
+  padding: 12px 16px !important;   /* 覆盖 tmp-py-4，密度更紧凑 */
+}
+
+html.sbs-stars-page turbo-frame#user-starred-repos > div > div.col-lg-12 > div.col-12.d-block.width-full.tmp-py-4.border-bottom.color-border-muted:hover {
+  border-color: var(--borderColor-accent-emphasis, var(--fgColor-accent, #0969da));
+  background-color: var(--bgColor-accent-muted, rgba(56, 139, 253, 0.1));
+}
+
+/* ---------- 3. 条目内部：密度优化 ---------- */
+
+/* 仓库名 */
+html.sbs-stars-page turbo-frame#user-starred-repos > div > div.col-lg-12 > div.col-12.d-block.width-full.tmp-py-4.border-bottom.color-border-muted > div.d-inline-block.mb-1 {
+  margin-bottom: 0 !important;
+}
+
+html.sbs-stars-page turbo-frame#user-starred-repos > div > div.col-lg-12 > div.col-12.d-block.width-full.tmp-py-4.border-bottom.color-border-muted > div.d-inline-block.mb-1 h3 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 0;
+}
+
+/* 描述：限两行，超出省略，保证同行卡片高度接近 */
+html.sbs-stars-page turbo-frame#user-starred-repos > div > div.col-lg-12 > div.col-12.d-block.width-full.tmp-py-4.border-bottom.color-border-muted > div.py-1 {
+  padding: 2px 0 !important;
+}
+
+html.sbs-stars-page turbo-frame#user-starred-repos > div > div.col-lg-12 > div.col-12.d-block.width-full.tmp-py-4.border-bottom.color-border-muted > div.py-1 > p[itemprop="description"] {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  width: 100% !important;          /* 覆盖 col-9 的 75% 定宽 */
+  padding: 0 !important;           /* 覆盖 tmp-pr-4 */
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* 元信息行（语言/星数/复刻/更新时间）：收紧间距 */
+html.sbs-stars-page turbo-frame#user-starred-repos > div > div.col-lg-12 > div.col-12.d-block.width-full.tmp-py-4.border-bottom.color-border-muted > div.f6.color-fg-muted.mt-2 {
+  margin-top: 6px !important;
+  font-size: 12px;
+}
+
+/* 语言色点：统一小圆点 */
+html.sbs-stars-page .repo-language-color {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+
+/* ---------- 4. 分页条：与卡片风格统一 ---------- */
+
+html.sbs-stars-page .paginate-container {
+  margin-top: 4px;
+}
+
+/* GitHub 的 BtnGroup 是 inline-block + float 布局（非 flex，gap 无效），
+   连体效果靠 .BtnGroup-item{float:left; border-right-width:0; border-radius:0}
+   （primer-tailwind-compatible-*.css 实测）。覆盖方式：
+   ① 每个按钮恢复完整圆角 + 右边框  ② 相邻按钮用 margin 拉开 8px */
+html.sbs-stars-page .paginate-container .BtnGroup-item {
+  border-radius: var(--borderRadius-medium, 6px) !important;
+  border-right-width: 1px !important;
+}
+
+html.sbs-stars-page .paginate-container .BtnGroup-item + .BtnGroup-item {
+  margin-left: 8px !important;
+}
+
+/* ---------- 5. 响应式：窄窗口回退为单列 ---------- */
+
+@media (max-width: 768px) {
+  html.sbs-stars-page turbo-frame#user-starred-repos > div > div.col-lg-12 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================
+   6. 收藏夹侧栏（v0.5.1）
+   sidebar.js 把 .sbs-sidebar 追加到左栏资料卡（Layout-sidebar .h-card）
+   下方 —— 头像/名字用 GitHub 原版（天然在左上角），本侧栏只是列表菜单。
+   右上角原生「列表 (N)」面板（profile-lists-container）被侧栏替代，隐藏。
+   ============================================ */
+
+/* 右上角列表面板（SKILLs/AI 工具/工具/起飞器 的 Box）：永久隐藏。
+   数据提取在 DOM 上进行，不受 display:none 影响；
+   侧栏是其替代品，此面板无存在必要 */
+html.sbs-stars-page #profile-lists-container {
+  display: none !important;
+}
+
+/* 防闪烁预藏：仅当 html.sbs-preload 存在时生效（sidebar.js 启动时加上，
+   头部搬入侧栏后移除）。visibility 保占位防页面跳动 */
+html.sbs-preload turbo-frame#user-profile-frame > div > div.tmp-my-3.d-flex {
+  visibility: hidden;
+}
+
+/* 被搬进侧栏的原生头部行：单行布局——Lists (4) 居左，Sort + Create list 居右。
+   控件右移：左 padding 减小，把视觉重心推近右缘 */
+html.sbs-stars-page .sbs-sidebar .sbs-native-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 2px 0 10px 2px;
+  border-bottom: 1px solid var(--borderColor-muted, rgba(61, 68, 77, 0.7));
+}
+
+html.sbs-stars-page .sbs-sidebar .sbs-native-header h2 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+  text-align: left;
+  flex: 1 1 auto;
+  color: var(--fgColor-muted, var(--color-fg-muted, #59636e));
+}
+
+html.sbs-stars-page .sbs-sidebar .sbs-native-header h2 .color-fg-muted {
+  color: var(--fgColor-subtle, var(--color-fg-subtle, #818b98));
+  font-weight: 400;
+}
+
+/* 控件容器（Sort 所在 div）与 Create list 按钮：紧凑排在标题右侧。
+   按钮保持原生尺寸（实测单行放得下，用户要求不缩小） */
+html.sbs-stars-page .sbs-sidebar .sbs-native-header > div.d-flex {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+/* 创建按钮由原生是行内孤按钮，搬入后与 Sort 同行 */
+html.sbs-stars-page .sbs-sidebar .sbs-native-header > button.Button {
+  align-self: auto;
+}
+
+/* 排序下拉菜单弹层：限制宽度避免溢出侧栏 */
+html.sbs-stars-page .sbs-sidebar .sbs-native-header .SelectMenu-modal {
+  max-width: 220px;
+}
+
+/* 侧栏容器：贴在资料卡下方，同 GitHub 原生 Box 语言（6px 圆角/同色底/实边框） */
+html.sbs-stars-page .sbs-sidebar {
+  margin-top: 16px;
+  border: 1px solid var(--borderColor-default, #3d444d);
+  border-radius: var(--borderRadius-medium, 6px);
+  background-color: var(--bgColor-default, var(--color-canvas-default, #0d1117));
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 侧栏项（全部星标 / 各列表） */
+html.sbs-stars-page .sbs-sidebar-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--fgColor-muted, var(--color-fg-muted, #59636e));
+  text-decoration: none !important;
+}
+
+html.sbs-stars-page .sbs-sidebar-item:hover {
+  background-color: var(--bgColor-neutral-muted, rgba(0, 0, 0, 0.06));
+  color: var(--fgColor-default, var(--color-fg-default, #1f2328));
+}
+
+html.sbs-stars-page .sbs-sidebar-item.sbs-active {
+  background-color: var(--bgColor-accent-emphasis, #0969da);
+  color: var(--fgColor-onEmphasis, #ffffff);
+}
+
+html.sbs-stars-page .sbs-sidebar-item.sbs-active:hover {
+  background-color: var(--bgColor-accent-emphasis, #0969da);
+  color: var(--fgColor-onEmphasis, #ffffff);
+}
+
+html.sbs-stars-page .sbs-sidebar-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.sbs-stars-page .sbs-sidebar-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 624.938rem;          /* --borderRadius-full 药丸形，同原版 Counter */
+  background-color: var(--bgColor-neutral-muted, rgba(177, 186, 196, 0.2));
+  color: inherit;
+}
+
+html.sbs-stars-page .sbs-sidebar-item.sbs-active .sbs-sidebar-count {
+  background-color: rgba(255, 255, 255, 0.25);
+}
+
+/* 窄屏：Layout 变单列后侧栏横排 */
+@media (max-width: 768px) {
+  html.sbs-stars-page .sbs-sidebar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  html.sbs-stars-page .sbs-sidebar .sbs-native-header {
+    width: 100%;
+  }
+}
