@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "网站美化助手",
-  "version": "0.1",
+  "version": "0.2",
   "description": "GitHub 星标收藏页美化：卡片化布局与列表密度优化。",
   "icons": {
     "16": "icons/icon16.png",

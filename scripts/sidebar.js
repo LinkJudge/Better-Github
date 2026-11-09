@@ -1,27 +1,29 @@
 /**
- * sidebar.js — GitHub 星标页「收藏夹侧栏」v2
+ * sidebar.js — GitHub 星标页：收藏夹侧栏 + 卡片/原生双模式
  *
- * 布局策略（v0.5.1 修正）：
- * GitHub 页面原生就是双栏 Layout（左栏 Layout-sidebar = 个人资料卡，
- * 右栏 Layout-main = 内容）。侧栏不再自己造双栏，而是追加到左栏
- * 个人资料卡（h-card）下方 —— 头像/名字天然在左上角（GitHub 原版），
- * 观感与原版一致。右上角原生「列表 (N)」面板用 CSS 隐藏（功能被本侧栏替代）。
+ * 结构：
+ *   GitHub 原生就是双栏（Layout-sidebar = 资料卡，Layout-main = 内容）。
+ *   本脚本把侧栏追加到资料卡下方，不另造双栏；右上角原生列表面板由 CSS 隐藏，
+ *   其「列表 (N) / 排序 / 创建列表」头部行被搬进侧栏复用（DOM 移动，事件保留）。
  *
- * 数据与降级：
- * - 列表清单从星标页 DOM 的列表索引提取（a.Box-row[href*="/lists/"]）
- * - 列表页（/stars/<u>/lists/<n>）DOM 中没有列表清单，从 sessionStorage
- *   取星标页缓存；无缓存时侧栏只显示「全部星标」+ 当前列表（从 URL 解析）
- * - 头像兼容两种形态：img[data-component=Avatar]（星标页）/
- *   img.avatar-user（列表页，alt="@name"）
+ * 数据：
+ *   列表清单从星标页 DOM 提取并缓存到 sessionStorage；列表页无清单时读缓存，
+ *   缺当前项则按 URL slug 补一条（复用缓存显示名，避免重名项）。
+ *
+ * 页面标记：
+ *   html.sbs-stars-page  星标页 / 列表页（stars-tag.js 打标）
+ *   html.sbs-plain       原生风格（关闭卡片与密度规则）
+ *   html.sbs-single      单列布局
  */
 (function () {
   "use strict";
 
-  var FLAG = "sbs-stars-page";
   var ITEM_SEL = "div.col-12.d-block.width-full.tmp-py-4.border-bottom.color-border-muted";
   var STORE_KEY = "sbs-lists-cache";
+  var POLL_MS = 600;
+  var PRELOAD_MS = 3500;
 
-  /* ---------- 页面类型 ---------- */
+  /* ---------- 页面与用户 ---------- */
 
   function pageKind() {
     if (/^\/stars\/[^\/]+\/lists\//.test(location.pathname)) return "list";
@@ -30,24 +32,27 @@
     return null;
   }
 
-  /* ---------- 用户信息 ---------- */
-
-  function getUser() {
+  function ownerName() {
     var img = document.querySelector('img[data-component="Avatar"][alt]') ||
               document.querySelector("img.avatar-user[alt]");
-    if (!img) return null;
-    var alt = img.getAttribute("alt") || "";
-    var name = alt.replace(/^@/, "").trim();
-    if (!name) return null;
-    var src = img.getAttribute("src") || "";
-    return { name: name, avatar: src };
+    if (img) {
+      var name = (img.getAttribute("alt") || "").replace(/^@/, "").trim();
+      if (name) return name;
+    }
+    var m = location.pathname.match(/\/stars\/([^\/]+)\//) ||
+            location.pathname.match(/^\/([^\/]+)\/?$/);
+    return m ? m[1] : null;
   }
 
-  function ownerName() {
-    var u = getUser();
-    if (u && u.name) return u.name;
-    var m = location.pathname.match(/\/stars\/([^\/]+)\//) || location.pathname.match(/^\/([^\/]+)\/?$/);
-    return m ? m[1] : null;
+  function currentListName() {
+    var m = location.pathname.match(/\/stars\/[^\/]+\/lists\/([^\/]+)/);
+    return m ? decodeURIComponent(m[1]) : null;
+  }
+
+  /** 列表 href 末段 slug —— 语言无关的稳定标识（显示名可能被汉化改写） */
+  function slugOf(href) {
+    var m = (href || "").match(/\/lists\/([^\/\?#]+)/);
+    return m ? decodeURIComponent(m[1]).toLowerCase() : null;
   }
 
   /* ---------- 列表清单 ---------- */
@@ -58,24 +63,20 @@
     for (var i = 0; i < links.length; i++) {
       var a = links[i];
       var h3 = a.querySelector("h3");
-      var cnt = a.querySelector(".color-fg-muted");
       if (!h3) continue;
       var name = h3.textContent.trim();
       if (seen[name]) continue;
       seen[name] = 1;
-      // 计数只留数字（原文本如 "4 repositories"/"4 个仓库"，语言无关）
-      var count = "";
-      if (cnt) {
-        var mNum = cnt.textContent.match(/\d+/);
-        count = mNum ? mNum[0] : "";
-      }
-      out.push({ name: name, href: a.getAttribute("href"), count: count });
+      // 计数只留数字（原文本 "4 repositories" / "4 个仓库"，语言无关）
+      var cnt = a.querySelector(".color-fg-muted");
+      var mNum = cnt ? cnt.textContent.match(/\d+/) : null;
+      out.push({ name: name, href: a.getAttribute("href"), count: mNum ? mNum[0] : "" });
     }
     return out;
   }
 
   function cacheLists(lists) {
-    if (!lists.length) return;
+    if (!lists || !lists.length) return;
     try { sessionStorage.setItem(STORE_KEY, JSON.stringify(lists)); } catch (e) {}
   }
 
@@ -86,18 +87,7 @@
     } catch (e) { return []; }
   }
 
-  function currentListName() {
-    var m = location.pathname.match(/\/stars\/[^\/]+\/lists\/([^\/]+)/);
-    return m ? decodeURIComponent(m[1]) : null;
-  }
-
-  /** 从列表 href 提取 slug（末段），作为语言无关的稳定标识 */
-  function slugOf(href) {
-    var m = (href || "").match(/\/lists\/([^\/\?#]+)/);
-    return m ? decodeURIComponent(m[1]).toLowerCase() : null;
-  }
-
-  /* ---------- 侧栏 DOM ---------- */
+  /* ---------- 小工具 ---------- */
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -106,19 +96,41 @@
     return e;
   }
 
+  /* ---------- 模式开关（localStorage，渲染前应用） ---------- */
+
+  function readStored(key, fallback) {
+    try {
+      var v = localStorage.getItem(key);
+      return v === null ? fallback : v;
+    } catch (e) { return fallback; }
+  }
+
+  function isCardOn() { return readStored("sbs-style", "plain") === "card"; }
+  function isColsOn() { return readStored("sbs-cols", "single") === "double"; }
+
+  function setCardOn(on) {
+    try { localStorage.setItem("sbs-style", on ? "card" : "plain"); } catch (e) {}
+    document.documentElement.classList.toggle("sbs-plain", !on);
+  }
+
+  function setColsOn(on) {
+    try { localStorage.setItem("sbs-cols", on ? "double" : "single"); } catch (e) {}
+    document.documentElement.classList.toggle("sbs-single", !on);
+  }
+
+  function applyStoredStyle() {
+    document.documentElement.classList.toggle("sbs-plain", !isCardOn());
+    document.documentElement.classList.toggle("sbs-single", !isColsOn());
+  }
+
+  /* ---------- 原生头部行搬运 ---------- */
+
   /**
-   * 搬运原生「列表 (N) / 排序方式 / 创建一个列表」头部行进侧栏。
-   * - 是 DOM 移动（appendChild），不是复制：事件绑定、dialog 触发、
-   *   Turbo 行为全部原样保留，汉化脚本改过的文本也原样保留
-   * - 原节点从右上角移走，原位置自然留空，无需 CSS 隐藏
-   * - 语言中性：标题取自原生 h2（Lists (4)），侧栏不产生任何新文案
-   * - 选择器多候选：GitHub 改类名时逐个尝试，全失败返回 false
-   *   （此时侧栏没有头部行，但预藏已被解除，右上角照常显示原生头部）
+   * 查找原生的「列表 (N) / 排序 / 创建列表」头部行。
+   * 三个候选按精确度递减；命中侧栏内的节点必须跳过，
+   * 否则常驻守卫会把已搬进侧栏的头部当成「新副本」反复处理。
    */
   function findNativeHeader() {
-    // ① 精确路径 ② frame 内任意层级 ③ 排序 details 反查头部容器。
-    // 候选③是全局选择器，头部搬进侧栏后它仍会命中——必须跳过
-    // 侧栏内节点，否则守卫会把侧栏里的头部当"新副本"误删
     var candidates = [
       "turbo-frame#user-profile-frame > div > div.tmp-my-3.d-flex",
       "turbo-frame#user-profile-frame .tmp-my-3.d-flex",
@@ -127,35 +139,106 @@
     for (var i = 0; i < candidates.length; i++) {
       var node = document.querySelector(candidates[i]);
       if (!node) continue;
-      if (node.closest("[data-sbs-sidebar]")) continue;   // 侧栏内的不是 stray
+      if (node.closest("[data-sbs-sidebar]")) continue;
       if (node.tagName === "DETAILS") {
         var row = node.closest(".tmp-my-3");
         if (row && row.querySelector("h2")) return row;
-        continue;   // 该候选失败，继续试下一个（虽然已是最后一个）
+        continue;
       }
       return node;
     }
     return null;
   }
 
+  /**
+   * 把头部行搬进侧栏（DOM 移动，不是复制：事件绑定 / dialog 触发 / 汉化文本全部保留）。
+   * 列表页原生没有 Sort/Create，findNativeHeader 返回 null 时什么也不做——
+   * 列表页侧栏保持「无头部」状态（用户明确要求）。
+   */
   function adoptNativeHeader(wrap, prepend) {
     var row = findNativeHeader();
     if (!row) return false;
-    // 理论上 findNativeHeader 已过滤侧栏内节点，此分支为保险
-    if (row.classList.contains("sbs-native-header")) {
-      row.remove();
-      return true;
-    }
+
     row.classList.add("sbs-native-header");
-    // Turbo 重渲染会在右上角重建副本：移旧插新，保证侧栏只有一份头部
+    // Turbo 重渲染会在原位置重建副本：移旧插新，保证侧栏只有一份
     var existing = wrap.querySelector(".sbs-native-header");
     if (existing && existing !== row) existing.remove();
+
     if (prepend && wrap.firstElementChild) {
-      wrap.insertBefore(row, wrap.firstElementChild);   // 补搬：插到顶部
+      wrap.insertBefore(row, wrap.firstElementChild);
     } else {
-      wrap.insertBefore(row, wrap.firstChild);          // 首挂：本来就在最前
+      wrap.insertBefore(row, wrap.firstChild);
     }
     return true;
+  }
+
+  /** 头部 h2 形如「Lists (4)」——(N) 是列表数，不是仓库总数，仅作兜底 */
+  function backfillAllCount(sidebar) {
+    var h2 = sidebar.querySelector(".sbs-native-header h2");
+    var allCount = sidebar.querySelector(".sbs-all .sbs-sidebar-count");
+    if (!h2 || !allCount || allCount.textContent) return;
+    var m = h2.textContent.match(/\((\d+)\)\s*$/);
+    if (m) allCount.textContent = m[1];
+  }
+
+  /* ---------- 侧栏 DOM ---------- */
+
+  /**
+   * 官方 ToggleSwitch（Primer 源码结构）：
+   *   span.ToggleSwitch              ← 根，inline-flex；--checked 挂这里
+   *     span.ToggleSwitch-status     ← On/Off 文本（开关左侧）
+   *     button.ToggleSwitch-track    ← 胶囊轨道，aria-pressed 驱动 knob/配色
+   *       span.ToggleSwitch-icons（lineIcon 竖线 / circleIcon 空心圆环）
+   *       span.ToggleSwitch-knob
+   */
+  function buildStyleSwitch(labelText, isOn, setOn) {
+    var row = el("span", "sbs-style-row");
+    var root = el("span", "ToggleSwitch ToggleSwitch--small sbs-style-switch");
+
+    var status = el("span", "ToggleSwitch-status");
+    status.appendChild(el("span", "ToggleSwitch-statusOn", "On"));
+    status.appendChild(el("span", "ToggleSwitch-statusOff", "Off"));
+
+    var track = el("button", "ToggleSwitch-track");
+    track.type = "button";
+    track.setAttribute("role", "switch");
+    track.setAttribute("aria-label", labelText);
+    track.setAttribute("aria-pressed", "false");
+
+    // 官方图标 path（small = 12px），fill 走 currentColor 由官方 CSS 配色
+    var icons = el("span", "ToggleSwitch-icons");
+    var lineIcon = el("span", "ToggleSwitch-lineIcon");
+    lineIcon.innerHTML =
+      '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="currentColor">' +
+      '<path fill-rule="evenodd" d="M8 2a.75.75 0 0 1 .75.75v11.5a.75.75 0 0 1-1.5 0V2.75A.75.75 0 0 1 8 2Z"/></svg>';
+    var circleIcon = el("span", "ToggleSwitch-circleIcon");
+    circleIcon.innerHTML =
+      '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="currentColor">' +
+      '<path fill-rule="evenodd" d="M8 12.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9ZM8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12Z"/></svg>';
+    icons.appendChild(lineIcon);
+    icons.appendChild(circleIcon);
+    track.appendChild(icons);
+    track.appendChild(el("span", "ToggleSwitch-knob"));
+
+    root.appendChild(status);
+    root.appendChild(track);
+
+    function sync() {
+      var on = isOn();
+      track.setAttribute("aria-pressed", on ? "true" : "false");
+      root.classList.toggle("ToggleSwitch--checked", on);
+    }
+    function toggle() {
+      setOn(!isOn());
+      sync();
+    }
+    track.addEventListener("click", toggle);
+    status.addEventListener("click", toggle);   // 官方：点状态文字同样可切换
+    sync();
+
+    row.appendChild(el("span", "sbs-style-label", labelText));
+    row.appendChild(root);
+    return row;
   }
 
   function buildSidebar(lists) {
@@ -165,49 +248,30 @@
     var wrap = el("div", "sbs-sidebar");
     wrap.setAttribute("data-sbs-sidebar", "");
 
-    // 原生头部（标题 + 排序 + 创建按钮）先入侧栏
     adoptNativeHeader(wrap);
 
-    var h2 = wrap.querySelector(".sbs-native-header h2");
-
-    // 首行：「全部星标」语义。文案取原版顶栏 Stars tab 的
-    // <span data-content="Stars">（原版字段，汉化脚本兼容）
+    // 首行 All Stars：总数取顶栏 Stars tab 的 CounterLabel（拿不到再靠头部 h2 兜底）
     var all = el("a", "sbs-sidebar-item sbs-all");
     all.href = "/" + owner + "?tab=stars";
     all.dataset.sbsFilter = "all";
     all.setAttribute("aria-label", "Stars");
     if (!cur) all.classList.add("sbs-active");
+    all.appendChild(el("span", "sbs-sidebar-name", "All Stars"));
 
-    var allName = el("span", "sbs-sidebar-name");
-    // 首行文案：用户指定显示 "All Stars"
-    allName.textContent = "All Stars";
     var allCount = el("span", "sbs-sidebar-count");
-    // 总数：顶栏 Stars tab 的 CounterLabel 节点（实测 42）。
-    // 用 querySelector 定位计数节点而非文本尾匹配——文本尾会误中
-    // 其他数字。取不到再兜底 h2 的 (N)（那是列表数不是总数）
-    var total = null;
     var starTab = document.querySelector('span[data-content="Stars"]');
     if (starTab) {
       var tabLink = starTab.closest("a") || starTab.closest("li") || starTab.parentElement;
-      if (tabLink) {
-        var counter = tabLink.querySelector("[data-component='CounterLabel']") ||
-                      tabLink.querySelector(".Counter");
-        if (counter) total = counter.textContent.trim().replace(/[^\d,]/g, "");
-      }
+      var counter = tabLink &&
+        (tabLink.querySelector("[data-component='CounterLabel']") || tabLink.querySelector(".Counter"));
+      if (counter) allCount.textContent = counter.textContent.trim().replace(/[^\d,]/g, "");
     }
-    if (!total && h2) {
-      var mCount = h2.textContent.match(/\((\d+)\)\s*$/);
-      if (mCount) total = mCount[1];
-    }
-    if (total) allCount.textContent = total;
-    all.appendChild(allName);
     all.appendChild(allCount);
     wrap.appendChild(all);
+    backfillAllCount(wrap);
 
-    // 各列表（名称/链接/计数全部来自原生 DOM 文本，语言天然兼容）
-    // 高亮匹配用 slug（href 末段）而非显示名：显示名「AI 工具」与
-    // URL 解析名「ai-工具」可能不同，按名匹配会产生假列表项
-    var curSlug = currentListName() ? currentListName().toLowerCase() : null;
+    // 各列表：名称/链接/计数来自原生 DOM；高亮用 slug 匹配（显示名可能被汉化）
+    var curSlug = cur ? cur.toLowerCase() : null;
     lists.forEach(function (l) {
       var item = el("a", "sbs-sidebar-item");
       item.href = l.href;
@@ -215,131 +279,121 @@
       item.dataset.sbsListName = l.name;
       item.dataset.sbsSlug = slugOf(l.href) || "";
       if (curSlug && item.dataset.sbsSlug === curSlug) item.classList.add("sbs-active");
-
-      var nm = el("span", "sbs-sidebar-name", l.name);
-      var ct = el("span", "sbs-sidebar-count", l.count);
-      item.appendChild(nm);
-      item.appendChild(ct);
+      item.appendChild(el("span", "sbs-sidebar-name", l.name));
+      item.appendChild(el("span", "sbs-sidebar-count", l.count));
       wrap.appendChild(item);
     });
+
+    // 两个开关：Card Style（卡片/原生）、Two Columns（双列/单列），默认均 Off
+    wrap.appendChild(buildStyleSwitch("Card Style",
+      function () { return isCardOn(); },
+      function (on) { setCardOn(on); }));
+    wrap.appendChild(buildStyleSwitch("Two Columns",
+      function () { return isColsOn(); },
+      function (on) { setColsOn(on); }));
 
     return wrap;
   }
 
-  /* ---------- 挂载 ---------- */
-
   function mountSidebar(lists) {
-    if (document.querySelector("[data-sbs-sidebar]")) return true;
-
-    var sidebarHost = document.querySelector(".Layout-sidebar .h-card");
-    if (!sidebarHost) return false;
-
+    if (document.querySelector("[data-sbs-sidebar]")) return false;   // 已挂载
+    var host = document.querySelector(".Layout-sidebar .h-card");
+    if (!host) return false;
     var sidebar = buildSidebar(lists);
-    sidebarHost.appendChild(sidebar);      // 追加到资料卡下方 → 左上角观感
+    host.appendChild(sidebar);
+    bindEvents(sidebar);
     return true;
   }
 
-  /* ---------- 就地筛选（仅星标页） ---------- */
+  /* ---------- 就地筛选 ---------- */
 
   var originalItems = null;
 
+  /** 条目容器：星标页为 col-lg-12；列表页为 frame 内的 border-top.tmp-mt-5 */
   function gridContainer() {
-    return document.querySelector(
-      "turbo-frame#user-starred-repos > div > div.col-lg-12");
+    return (
+      document.querySelector("turbo-frame#user-starred-repos > div > div.col-lg-12") ||
+      document.querySelector("turbo-frame#user-profile-frame > div > div.border-top.tmp-mt-5") ||
+      document.querySelector("turbo-frame > div > div.border-top.tmp-mt-5")
+    );
   }
 
+  /** 首次切换前保存星标页原始条目，供「All Stars」原地还原 */
   function saveOriginal() {
     if (originalItems) return;
     var grid = gridContainer();
     if (!grid) return;
     var items = grid.querySelectorAll(":scope > " + ITEM_SEL);
-    if (!items.length) return;
-    originalItems = Array.prototype.slice.call(items);
+    if (items.length) originalItems = Array.prototype.slice.call(items);
   }
 
-  function renderItems(items) {
+  /**
+   * 就地筛选：把原生列表页 frame 内的整个内容区（标题区 + 条目块）
+   * 原样搬进当前页，与刷新后的列表页观感一致。
+   * 搬入前把仍留在 grid 里的侧栏头行先救回侧栏，避免被 innerHTML 清空连带删除。
+   */
+  function renderListBlock(doc) {
     var grid = gridContainer();
     if (!grid) return false;
+
+    var region = doc.querySelector("turbo-frame#user-profile-frame > div.position-relative") ||
+                 doc.querySelector("turbo-frame > div.position-relative");
+    if (!region) return false;
+
     saveOriginal();
-    // 记录替换前视口相对网格的位置，替换后恢复滚动锚定，
-    // 避免内容变短时浏览器回卷到页顶
-    var gridTop = grid.getBoundingClientRect().top;
-    var cur = grid.querySelectorAll(":scope > " + ITEM_SEL);
-    for (var i = 0; i < cur.length; i++) cur[i].remove();
-    var frag = document.createDocumentFragment();
-    for (var j = 0; j < items.length; j++) frag.appendChild(items[j]);
-    grid.appendChild(frag);
-    // 仅当视口原本在网格内容区内才校正；页面顶部则不动
-    var delta = grid.getBoundingClientRect().top - gridTop;
-    if (Math.abs(delta) > 2 && window.scrollY > grid.offsetTop) {
-      window.scrollBy(0, delta);
+
+    var sidebar = document.querySelector("[data-sbs-sidebar]");
+    var strayHeader = grid.querySelector(".sbs-native-header");
+    if (strayHeader && sidebar) {
+      sidebar.insertBefore(strayHeader, sidebar.firstElementChild || null);
     }
+
+    grid.innerHTML = "";
+    while (region.firstChild) grid.appendChild(region.firstChild);
     return true;
   }
 
+  var loading = false;
+
   function loadList(list) {
+    if (loading) return;
+    loading = true;
+
     var url = list.href.indexOf("http") === 0 ? list.href : "https://github.com" + list.href;
-    var slug = slugOf(list.href);
-
-    // 二次点击秒开：条目 HTML 存 sessionStorage（首次 fetch 后写入）
-    var cacheKey = "sbs-items-" + slug;
-    var cachedHtml = null;
-    try { cachedHtml = sessionStorage.getItem(cacheKey); } catch (e) {}
-    if (cachedHtml) {
-      applyFetchedItems(cachedHtml, list, url);
-      return;
-    }
-
     fetch(url, { credentials: "same-origin" })
       .then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.text();
       })
       .then(function (html) {
+        loading = false;
         var doc = new DOMParser().parseFromString(html, "text/html");
-        var nodes = doc.querySelectorAll(ITEM_SEL);
-        if (!nodes.length) throw new Error("no items parsed");
-        var holder = document.createElement("div");
-        for (var i = 0; i < nodes.length; i++) holder.appendChild(document.importNode(nodes[i], true));
-        var htmlStr = holder.innerHTML;
-        try { sessionStorage.setItem(cacheKey, htmlStr); } catch (e) {}
-        applyFetchedItems(htmlStr, list, url);
+        if (!renderListBlock(doc)) {
+          location.href = url;      // 解析失败：跳原生列表页兜底
+          return;
+        }
+        history.replaceState(null, "", url);
+        setActive(list.name);
       })
       .catch(function (err) {
+        loading = false;
         console.warn("[sbs] 列表加载失败，回退为跳转:", err);
         location.href = url;
       });
   }
 
-  /** 把缓存的条目 HTML 解析渲染（loadList 的共享尾部） */
-  function applyFetchedItems(itemsHtml, list, url) {
-    var holder = document.createElement("div");
-    holder.innerHTML = itemsHtml;
-    var arr = Array.prototype.slice.call(holder.querySelectorAll(ITEM_SEL));
-    if (!arr.length) throw new Error("no items parsed");
-    renderItems(arr);
-    setPageMode(true);          // 列表视图：隐藏分页条
-    history.replaceState(null, "", url);
-    setActive(list.name);
-  }
-
-  /** 列表视图切换：隐藏分页条（列表内容不分页），回 Stars 时恢复 */
-  function setPageMode(isList) {
-    var pg = document.querySelector(
-      "turbo-frame#user-starred-repos .paginate-container");
-    if (pg) pg.style.display = isList ? "none" : "";
-  }
-
+  /** All Stars：原地还原原始条目；没有备份（直接打开列表页）时跳转 */
   function restoreAll() {
-    var owner = ownerName();
-    var starsUrl = "/" + owner + "?tab=stars";
-    if (originalItems && pageKind() === "stars") {
-      renderItems(originalItems);
-      setPageMode(false);      // 恢复分页条
-      history.replaceState(null, "", starsUrl);
+    var grid = gridContainer();
+    if (originalItems && grid) {
+      grid.innerHTML = "";
+      var frag = document.createDocumentFragment();
+      for (var i = 0; i < originalItems.length; i++) frag.appendChild(originalItems[i]);
+      grid.appendChild(frag);
+      history.replaceState(null, "", "/" + ownerName() + "?tab=stars");
       setActive(null);
     } else {
-      location.href = starsUrl;
+      location.href = "/" + ownerName() + "?tab=stars";
     }
   }
 
@@ -347,8 +401,9 @@
     var items = document.querySelectorAll(".sbs-sidebar-item");
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
-      var on = (name === null) ? it.dataset.sbsFilter === "all"
-                               : it.dataset.sbsListName === name;
+      var on = (name === null)
+        ? it.dataset.sbsFilter === "all"
+        : it.dataset.sbsListName === name;
       it.classList.toggle("sbs-active", on);
     }
   }
@@ -362,9 +417,6 @@
         e.preventDefault();
         restoreAll();
       } else if (kind === "list") {
-        // 侧栏存在就一律就地筛选——不再按 pageKind() 判断。
-        // 此前按页面类型判断：就地筛选后 replaceState 已把 URL 变成列表页，
-        // 下一次点击会被判成「列表页」而走默认跳转（整页跳原生页）。
         e.preventDefault();
         loadList({ name: t.dataset.sbsListName, href: t.getAttribute("href") });
       }
@@ -378,146 +430,108 @@
     if (!kind) return;
 
     var lists = extractListsFromDOM();
-    cacheLists(lists);                       // 星标页抓到就缓存
+    cacheLists(lists);
     if (!lists.length) lists = loadCachedLists();
+
+    // 列表页：缓存里没有当前列表时补一条（复用缓存显示名，避免「AI 工具 / ai-工具」重名项）
     if (kind === "list") {
-      // 列表页：只按 slug 补缺，且补的项复用缓存里的显示名（若有），
-      // 杜绝「AI 工具 vs ai-工具」重复项
       var cur = currentListName();
       var curSlug = cur ? cur.toLowerCase() : null;
-      var known = lists.some(function (l) {
-        return slugOf(l.href) === curSlug;
-      });
+      var known = lists.some(function (l) { return slugOf(l.href) === curSlug; });
       if (curSlug && !known) {
-        var cached = loadCachedLists();
-        var match = null;
-        for (var i = 0; i < cached.length; i++) {
-          if (slugOf(cached[i].href) === curSlug) { match = cached[i]; break; }
-        }
+        var match = loadCachedLists().filter(function (l) {
+          return slugOf(l.href) === curSlug;
+        })[0];
         lists.push(match || { name: cur, href: location.pathname, count: "" });
       }
     }
 
-    if (mountSidebar(lists)) {
-      bindEvents(document.querySelector("[data-sbs-sidebar]"));
-    }
-    // 预藏解除条件：头部行已搬入侧栏（右上角已空）才算完成；
-    // 否则保留预藏，交给 watchLateHeader 补搬后解除——避免右上角闪现原生头部。
-    // 3.5s 硬超时兜底（setTimeout 里已处理），此处只处理「已成功」的即时路径。
-    var headerIn = document.querySelector(".sbs-sidebar .sbs-native-header");
-    if (headerIn || !document.querySelector("details#user-lists-sort-options")) {
+    mountSidebar(lists);
+
+    // 网格标记：让 CSS 的短选择器（.sbs-grid）覆盖渲染后的容器
+    var grid = gridContainer();
+    if (grid) grid.classList.add("sbs-grid");
+
+    // 预藏解除：头部已进侧栏，或页面本来就没有排序控件
+    if (document.querySelector(".sbs-sidebar .sbs-native-header") ||
+        !document.querySelector("details#user-lists-sort-options")) {
       document.documentElement.classList.remove("sbs-preload");
     }
   }
 
   /**
-   * 头部行补搬：侧栏已挂载但头部行缺失（挂载早于头部渲染的时序）时，
-   * 继续观察 DOM，头部行一出现立即补搬进侧栏。
-   * 成功或 8 秒超时后停止。
+   * 常驻守卫（600ms）：
+   * ① 原位置出现头部副本 → 搬回侧栏（Turbo 重渲染会重建）
+   * ② 网格容器丢失 sbs-grid 类 → 补上
+   * ③ 星标页头部缺失 → 重新搬回（列表页原生无头部，保持缺失）
    */
-  function watchLateHeader() {
-    if (document.querySelector(".sbs-sidebar .sbs-native-header")) {
-      document.documentElement.classList.remove("sbs-preload");  // 已有→解除预藏
-      return;
-    }
-    // 持久补搬：轮询（每 600ms）+ MutationObserver 双保险。
-    // 不设超时上限——Turbo frame 异步替换内容的时间不可预估，
-    // 而空转开销（一次 querySelector）可忽略。搬成功才停。
-    var stopped = false;
-    function tryAdopt() {
-      if (stopped) return;
-      var sidebar = document.querySelector("[data-sbs-sidebar]");
-      if (!sidebar) return;   // 侧栏还没挂，等下一轮
-      if (sidebar.querySelector(".sbs-native-header")) {
-        stopped = true;
-        document.documentElement.classList.remove("sbs-preload");
-        return;
-      }
-      if (findNativeHeader()) {
-        adoptNativeHeader(sidebar, true);   // 补搬：插到侧栏顶部
-        // 补搬后回填首行总数徽章（首行可能早于头部行渲染）
-        var h2 = sidebar.querySelector(".sbs-native-header h2");
-        var allCount = sidebar.querySelector(".sbs-sidebar-item.sbs-all .sbs-sidebar-count");
-        if (h2 && allCount && !allCount.textContent) {
-          var mCount = h2.textContent.match(/\((\d+)\)\s*$/);
-          if (mCount) allCount.textContent = mCount[1];
-        }
-        stopped = true;
-        document.documentElement.classList.remove("sbs-preload");
-      }
-    }
-    var mo2 = new MutationObserver(tryAdopt);
-    if (document.documentElement) {
-      mo2.observe(document.documentElement, { childList: true, subtree: true });
-    }
-    var poll = setInterval(function () {
-      tryAdopt();
-      if (stopped) { clearInterval(poll); mo2.disconnect(); }
-    }, 600);
-  }
-
-  /**
-   * 常驻守卫：Turbo 重渲染会用原始 HTML 在右上角重建头部行副本，
-   * 任何「搬完即停」的逻辑都挡不住。此守卫永久轮询（600ms，开销=一次
-   * querySelector），发现右上角新副本立即搬回侧栏顶部。
-   * 侧栏不存在（非星标页）时静默等待。
-   */
-  function guardHeader() {
+  function guard() {
     setInterval(function () {
       var sidebar = document.querySelector("[data-sbs-sidebar]");
       if (!sidebar) return;
-      var stray = findNativeHeader();
-      if (stray) adoptNativeHeader(sidebar, true);
-    }, 600);
+
+      if (findNativeHeader()) {
+        adoptNativeHeader(sidebar, true);
+        backfillAllCount(sidebar);
+        document.documentElement.classList.remove("sbs-preload");
+      }
+
+      var grid = gridContainer();
+      if (grid && !grid.classList.contains("sbs-grid")) grid.classList.add("sbs-grid");
+
+      if (pageKind() === "stars" && !sidebar.querySelector(".sbs-native-header")) {
+        if (adoptNativeHeader(sidebar, true)) backfillAllCount(sidebar);
+      }
+    }, POLL_MS);
   }
 
-  // 启动即加预藏类（CSS 据此隐藏右上角原生头部/列表面板，防闪烁）；
-  // boot() 挂载后移除；3.5 秒超时兜底移除，避免搬运失败时右上角永久空白
-  if (document.documentElement) {
-    document.documentElement.classList.add("sbs-preload");
-  }
+  /* ---------- 启动 ---------- */
+
+  /* 版本探针：把运行中的扩展版本写进 <html data-sbs-ver>，
+     并打印一行到控制台。排查「改了没生效」时，先看这两个值——
+     控制台里的版本号才是真正在跑的代码版本（页面刷新不等于扩展重载）。 */
+  try {
+    var runningVer = chrome.runtime.getManifest().version;
+    document.documentElement.setAttribute("data-sbs-ver", runningVer);
+    console.log("[sbs] 扩展已加载 v" + runningVer);
+  } catch (e) {}
+
+  applyStoredStyle();   // 渲染前应用模式，避免闪烁
+  if (document.documentElement) document.documentElement.classList.add("sbs-preload");
   setTimeout(function () {
     document.documentElement.classList.remove("sbs-preload");
-  }, 3500);
+  }, PRELOAD_MS);
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", boot);
   } else {
     boot();
   }
-  watchLateHeader();
-  guardHeader();
+  guard();
 
-  // MutationObserver：目标节点（头部行/侧栏挂载点）一出现立刻挂载，
-  // 抢在首帧绘制之前，消除「原生头部先显示在右上角再跳到侧栏」的闪烁。
-  // CSS 已用 visibility:hidden 预藏原生头部兜底（document_start 即生效）。
+  // 挂载点或数据源一出现就挂载（抢在首帧前，消除原生头部的闪现）
   var mo = new MutationObserver(function () {
-    if (document.querySelector("[data-sbs-sidebar]")) {
-      mo.disconnect();
-      return;
-    }
-    // 挂载点与数据源（头部行或列表行）都就绪才挂，避免挂一半
+    if (document.querySelector("[data-sbs-sidebar]")) return;
     var ready =
       document.querySelector(".Layout-sidebar .h-card") &&
       (document.querySelector("turbo-frame#user-profile-frame > div > div.tmp-my-3.d-flex") ||
-        document.querySelector('a.Box-row[href*="/lists/"]') ||
-        loadCachedLists().length);
+       document.querySelector('a.Box-row[href*="/lists/"]') ||
+       loadCachedLists().length);
     if (ready) boot();
   });
   if (document.documentElement) {
     mo.observe(document.documentElement, { childList: true, subtree: true });
   }
 
-  // 兜底轮询（observer 意外断开或节点动态注入时），最多 12 次 × 500ms
+  // 兜底轮询：observer 未触发时最多补 12 次
   var retries = 0;
   var timer = setInterval(function () {
-    retries++;
-    if (document.querySelector("[data-sbs-sidebar]") || retries > 12) {
+    if (document.querySelector("[data-sbs-sidebar]") || ++retries > 12) {
       clearInterval(timer);
       mo.disconnect();
-      return;
+    } else {
+      boot();
     }
-    boot();
   }, 500);
 
   document.addEventListener("turbo:load", boot);
