@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "网站美化助手",
-  "version": "0.2",
-  "description": "GitHub 星标收藏页美化：卡片化布局与列表密度优化。",
+  "name": "Better Github",
+  "version": "0.2.1",
+  "description": "在 GitHub 星标页和收藏夹中使用列表侧栏，可切换卡片风格与单双列布局。",
   "icons": {
     "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
@@ -12,16 +13,18 @@
     {
       "matches": ["https://github.com/*"],
       "js": ["scripts/stars-tag.js", "scripts/sidebar.js"],
-      "run_at": "document_start"
-    },
-    {
-      "matches": ["https://github.com/*"],
       "css": ["styles/github-stars.css"],
       "run_at": "document_start"
     }
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "网站美化助手"
+    "default_title": "Better Github · GitHub 星标",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   }
 }

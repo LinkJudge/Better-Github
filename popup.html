@@ -1,43 +1,56 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Better Github</title>
   <style>
+    :root {
+      color-scheme: light dark;
+      --surface: #f9faff;
+      --ink: #242849;
+      --secondary: #515b75;
+      --rule: #d6dae8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --surface: #191c2c;
+        --ink: #f3f4fc;
+        --secondary: #bdc4d8;
+        --rule: #3b4056;
+      }
+    }
     body {
-      width: 260px;
+      box-sizing: border-box;
+      width: 300px;
       margin: 0;
-      padding: 16px;
-      font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-      background: #1e1f25;
-      color: #e8e8ea;
+      padding: 20px;
+      background: var(--surface);
+      color: var(--ink);
+      font: 14px/1.65 "Segoe UI", "Microsoft YaHei UI", sans-serif;
     }
-    h1 {
-      margin: 0 0 8px;
-      font-size: 15px;
-    }
-    p {
-      margin: 0 0 10px;
+    header, footer { display: flex; align-items: center; }
+    header { gap: 10px; }
+    h1 { margin: 0; font-size: 22px; line-height: 1.2; letter-spacing: -.5px; }
+    p { margin: 14px 0 16px; }
+    footer {
+      justify-content: space-between;
+      padding-top: 9px;
+      border-top: 1px solid var(--rule);
+      color: var(--secondary);
       font-size: 12px;
-      line-height: 1.6;
-      color: #a8aab2;
-    }
-    code {
-      font-family: Consolas, monospace;
-      color: #9fb0ff;
-    }
-    .ver {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 10px;
-      background: #2d3561;
-      color: #9fb0ff;
-      font-size: 11px;
     }
   </style>
+  <script src="popup.js" defer></script>
 </head>
 <body>
-  <h1>GitHub 星标页美化</h1>
-  <p>访问 github.com/&lt;用户名&gt;?tab=stars 时自动注入卡片化样式，其他 GitHub 页面不受影响。</p>
-  <span class="ver">v0.2</span>
+  <header>
+    <img src="icons/icon32.png" srcset="icons/icon128.png 2x" width="32" height="32" alt="">
+    <h1>Better Github</h1>
+  </header>
+  <main>
+    <p>打开 GitHub 个人主页的 <strong>Stars</strong> 标签，在收藏夹侧栏中切换卡片视图和双列布局。</p>
+  </main>
+  <footer><span>无需额外权限</span><span id="version"></span></footer>
 </body>
 </html>
